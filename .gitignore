@@ -1,0 +1,12 @@
+# Build output
+bin/
+obj/
+
+# Visual Studio and user settings
+.vs/
+*.user
+*.suo
+
+# Local secrets and logs
+secrets.json
+*.log

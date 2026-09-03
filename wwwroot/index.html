@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Teams Conversation Summary</title>
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header><div class="brand"><span class="brand-mark">T</span><span>Teams Summary</span></div><div class="header-actions"><span id="connection" class="status">Demo mode</span><a class="button quiet" href="/auth/login">Connect Microsoft Teams</a></div></header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">GROUP CONVERSATION INSIGHTS</p><h1>Understand the conversation,<br><em>not just the messages.</em></h1><p class="subtle">Select a group chat, prepare a clean chronological transcript, then paste your agent’s JSON response to create a shareable summary.</p></div><div class="flow"><span>Teams chat</span><b>→</b><span>Clean transcript</span><b>→</b><span>Agent</span><b>→</b><span>Summary</span></div></section>
+    <section class="workspace">
+      <aside class="panel chats-panel"><div class="panel-title"><div><p class="eyebrow">YOUR GROUP CHATS</p><h2>Conversations</h2></div><button class="icon-button" id="reloadChats" title="Reload chats">↻</button></div><div id="chats" class="chat-list"><div class="loading">Loading chats…</div></div></aside>
+      <section class="content">
+        <div id="emptyState" class="empty"><div class="empty-icon">✦</div><h2>Choose a group conversation</h2><p>Its messages will be normalized, stripped of system noise, and placed in chronological order.</p></div>
+        <div id="conversationArea" hidden>
+          <div class="conversation-heading"><div><p class="eyebrow">SELECTED CHAT</p><h2 id="chatTitle"></h2><p id="chatMeta" class="subtle"></p></div><span id="messageCount" class="metric"></span></div>
+          <div class="filters"><label>From<input type="date" id="fromDate"></label><label>To<input type="date" id="toDate"></label><label>Participant<select id="participant"><option value="">Everyone</option></select></label><button id="applyFilters" class="button">Apply filters</button></div>
+          <div class="steps"><span class="done">1 Raw Graph JSON</span><span class="done">2 Normalize & clean</span><span class="active">3 Chronological transcript</span><span>4 Agent summary</span></div>
+          <div class="two-column">
+            <article class="panel transcript-panel"><div class="panel-title"><div><p class="eyebrow">READY FOR YOUR AGENT</p><h3>Clean transcript</h3></div><button id="copyTranscript" class="button quiet">Copy transcript</button></div><p class="hint">Manual handoff only: copy this content into your agent. Do not paste tokens, credentials, or secrets.</p><pre id="transcript"></pre></article>
+            <article class="panel paste-panel"><div class="panel-title"><div><p class="eyebrow">MANUAL HANDOFF</p><h3>Paste agent response</h3></div></div><p class="hint">Paste the structured JSON returned by your agent. It will be rendered below.</p><textarea id="agentResponse" placeholder='{"summary":"...","actionItems":[]}'></textarea><div class="paste-actions"><button id="renderSummary" class="button">Render summary</button><span id="pasteStatus" class="hint"></span></div></article>
+          </div>
+          <section id="summarySection" class="summary" hidden><div class="summary-head"><div><p class="eyebrow">CONVERSATION INTELLIGENCE</p><h2>Summary</h2></div><span id="overallStatus" class="status"></span></div><p id="summaryText" class="summary-text"></p><div class="summary-grid"><article><h3>Key decisions</h3><ul id="decisions"></ul></article><article><h3>Action items</h3><div id="actionItems"></div></article><article><h3>Open questions</h3><ul id="questions"></ul></article><article><h3>Blockers & risks</h3><ul id="risks"></ul></article></div></section>
+        </div>
+      </section>
+    </section>
+  </main><script src="/site.js"></script>
+</body></html>
