@@ -9,4 +9,13 @@ obj/
 
 # Local secrets and logs
 secrets.json
+appsettings.Local.json
+appsettings.*.local.json
+.env
+.env.*
+*.pfx
+*.pem
+*.key
+Properties/serviceDependencies.local.json
+Properties/serviceDependencies.local.json.user
 *.log

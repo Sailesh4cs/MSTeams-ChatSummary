@@ -1,14 +1,21 @@
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 
 namespace TeamsConversationSummary;
 
 public sealed record ChatCard(string Id, string Title, int MemberCount, DateTimeOffset LastActivity, string Preview, string Accent);
+public sealed record ChatPage(IReadOnlyList<ChatCard> Chats, string? NextLink);
 public sealed record RawTeamsMessage(string Id, DateTimeOffset CreatedDateTime, string? MessageType, string? From, string? DisplayName, string? Content, string? Importance);
 public sealed record NormalizedMessage(string Id, DateTimeOffset SentAt, string Sender, string Text, string Importance);
 public sealed record ProcessedConversation(ChatCard Chat, IReadOnlyList<NormalizedMessage> Messages, int RemovedCount, DateTimeOffset From, DateTimeOffset To);
 public sealed record SummaryPayload(string? ConversationId, string Content);
+public sealed class GraphApiException(HttpStatusCode statusCode) : Exception("Microsoft Graph could not complete the request.")
+{
+    public HttpStatusCode StatusCode { get; } = statusCode;
+}
 
 public sealed class MessageProcessor
 {
@@ -35,33 +42,52 @@ public sealed class MessageProcessor
     }
 }
 
-public sealed class TeamsGraphService(IHttpClientFactory factory, IConfiguration configuration)
+public sealed class TeamsGraphService(IHttpClientFactory factory, ILogger<TeamsGraphService> logger)
 {
-    private readonly bool _demo = configuration.GetValue("Graph:UseDemoDataWhenDisconnected", true);
-
-    public async Task<IReadOnlyList<ChatCard>> GetGroupChatsAsync(string? token, CancellationToken ct)
+    private async Task EnsureGraphSuccessAsync(HttpResponseMessage response, string operation, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(token)) return _demo ? Demo.Chats : [];
+        if (response.IsSuccessStatusCode) return;
+        // Deliberately do not log the response body: it can contain user data.
+        logger.LogWarning("Microsoft Graph {Operation} failed with HTTP status {StatusCode}", operation, (int)response.StatusCode);
+        await response.Content.LoadIntoBufferAsync(ct);
+        throw new GraphApiException(response.StatusCode);
+    }
+
+    public async Task<ChatPage> GetGroupChatsPageAsync(string? token, string? nextLink, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return new ChatPage([], null);
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", token);
-        using var response = await client.GetAsync("https://graph.microsoft.com/v1.0/me/chats?$filter=chatType%20eq%20'group'&$top=50", ct);
-        response.EnsureSuccessStatusCode();
+        var chats = new List<ChatCard>();
+        var url = nextLink ?? "https://graph.microsoft.com/v1.0/me/chats?$filter=chatType%20eq%20'group'&$top=5";
+        logger.LogInformation("Requesting one Microsoft Graph group-chat page with a maximum of five items.");
+        using var response = await client.GetAsync(url, ct);
+        await EnsureGraphSuccessAsync(response, "list group chats", ct);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        return document.RootElement.GetProperty("value").EnumerateArray().Select((c, index) =>
+        foreach (var c in document.RootElement.GetProperty("value").EnumerateArray())
         {
             var id = c.GetProperty("id").GetString()!;
             var title = c.TryGetProperty("topic", out var topic) && !string.IsNullOrWhiteSpace(topic.GetString()) ? topic.GetString()! : "Untitled group chat";
             var activity = c.TryGetProperty("lastUpdatedDateTime", out var last) && last.TryGetDateTimeOffset(out var parsed) ? parsed : DateTimeOffset.UtcNow;
-            return new ChatCard(id, title, 3, activity, "Open to prepare a summary", Demo.Accents[index % Demo.Accents.Length]);
-        }).OrderByDescending(c => c.LastActivity).ToList();
+            chats.Add(new ChatCard(id, title, 0, activity, "Open to prepare a summary", Demo.Accents[chats.Count % Demo.Accents.Length]));
+        }
+        var graphNextLink = document.RootElement.TryGetProperty("@odata.nextLink", out var link) ? link.GetString() : null;
+        logger.LogInformation("Microsoft Graph returned {GroupChatCount} group chats. More pages: {HasMorePages}", chats.Count, !string.IsNullOrWhiteSpace(graphNextLink));
+        return new ChatPage(chats, graphNextLink);
     }
 
     public async Task<ProcessedConversation> GetConversationAsync(string id, DateTimeOffset from, DateTimeOffset to, string? token, CancellationToken ct)
     {
-        var chat = (await GetGroupChatsAsync(token, ct)).FirstOrDefault(c => c.Id == id) ?? throw new KeyNotFoundException("Chat not found.");
-        if (string.IsNullOrWhiteSpace(token)) return new MessageProcessor().Process(chat, Demo.Messages, from, to);
+        if (string.IsNullOrWhiteSpace(token)) throw new UnauthorizedAccessException();
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        using var chatResponse = await client.GetAsync($"https://graph.microsoft.com/v1.0/chats/{Uri.EscapeDataString(id)}", ct);
+        await EnsureGraphSuccessAsync(chatResponse, "get group chat details", ct);
+        using var chatDocument = JsonDocument.Parse(await chatResponse.Content.ReadAsStringAsync(ct));
+        if (!chatDocument.RootElement.TryGetProperty("chatType", out var chatType) || chatType.GetString() != "group") throw new KeyNotFoundException("Group chat not found.");
+        var chatTitle = chatDocument.RootElement.TryGetProperty("topic", out var chatTopic) && !string.IsNullOrWhiteSpace(chatTopic.GetString()) ? chatTopic.GetString()! : "Untitled group chat";
+        var chatActivity = chatDocument.RootElement.TryGetProperty("lastUpdatedDateTime", out var updated) && updated.TryGetDateTimeOffset(out var parsedActivity) ? parsedActivity : DateTimeOffset.UtcNow;
+        var chat = new ChatCard(id, chatTitle, 0, chatActivity, "Open to prepare a summary", "violet");
         var messages = new List<RawTeamsMessage>();
         var next = $"https://graph.microsoft.com/v1.0/chats/{Uri.EscapeDataString(id)}/messages?$top=50";
         // Graph returns newest-first and pages through @odata.nextLink. Stop once the
@@ -69,7 +95,7 @@ public sealed class TeamsGraphService(IHttpClientFactory factory, IConfiguration
         while (!string.IsNullOrWhiteSpace(next))
         {
             using var response = await client.GetAsync(next, ct);
-            response.EnsureSuccessStatusCode();
+            await EnsureGraphSuccessAsync(response, "list chat messages", ct);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var page = document.RootElement.GetProperty("value").EnumerateArray().Select(m => new RawTeamsMessage(
                 m.GetProperty("id").GetString()!, m.GetProperty("createdDateTime").GetDateTimeOffset(),
