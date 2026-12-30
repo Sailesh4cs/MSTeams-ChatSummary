@@ -27,6 +27,24 @@ dotnet user-secrets set "AzureAd:ClientSecret" "YOUR_CLIENT_SECRET"
 
 The app requests `/me/chats` and `/chats/{chat-id}/messages`. Access to Teams chat messages is tenant-policy dependent; an administrator may need to consent to the permissions.
 
+## Spoken meeting transcripts
+
+For a **meeting chat**, the dashboard shows a **Spoken transcript** tab. It finds the meeting from the chat's `onlineMeetingInfo.joinWebUrl`, lists the meeting's transcripts, downloads the selected one as WebVTT, and shows:
+
+- a speaker participation analysis: talk time, share of talk time, turns, and words per speaker
+- a clean, timestamped transcript (consecutive lines by the same speaker are merged) that can be copied to the agent, like the chat transcript
+
+Setup:
+
+1. Add the delegated Microsoft Graph permissions `OnlineMeetings.Read` and `OnlineMeetingTranscript.Read.All` to the app registration, then **grant admin consent** (`OnlineMeetingTranscript.Read.All` always requires it).
+2. In the dashboard, select **Sign in with transcript access**. This signs in with `/auth/login?transcripts=true`. The normal sign-in does not request these scopes, so chat summaries keep working before an administrator has consented.
+
+Limitations:
+
+- Only the meeting organizer and invited attendees can read a transcript, and only if transcription was started during the meeting. Expired meetings return no transcripts.
+- A Teams administrator can turn off Graph access to transcripts (the app then shows an explanatory 403 error) or turn off speaker attribution (the app then retrieves the transcript without speaker names).
+- Ad hoc calls and channel meetings are not covered: only meetings that have a meeting chat.
+
 ## Processing pipeline
 
 `Microsoft Entra OAuth -> /me/chats (group chats only) -> raw Teams JSON -> MessageProcessor -> normalize -> remove system/noise -> chronological sort -> copy to agent -> paste structured summary -> dashboard`
